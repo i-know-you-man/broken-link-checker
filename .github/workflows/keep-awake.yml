@@ -1,94 +1,50 @@
-name: Keep Streamlit App Awake
+name: Keep Streamlit App Alive
 
 on:
   schedule:
-    # Run every 6 hours (07:00, 13:00, 19:00, 01:00 Thailand time)
-    - cron: "0 */6 * * *"
-  workflow_dispatch:
-
-permissions:
-  contents: write
+    # รันทุกๆ 1 ชั่วโมง
+    - cron: '0 * * * *'
+  workflow_dispatch: # เปิดให้กดรันทดสอบเองได้จากหน้า GitHub Actions
 
 jobs:
-  wake-streamlit:
-    name: Wake Streamlit App
+  wake-up:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     steps:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: '3.11'
 
       - name: Install Playwright & Chromium
         run: |
-          pip install --quiet playwright
+          pip install playwright
           playwright install chromium
 
-      - name: Open Streamlit App & Wake if Sleeping
-        env:
-          APP_URL: "https://broken-link-checker-krked6ipqvkhr7dwhmy2hc.streamlit.app/"
+      - name: Visit and Wake Up Streamlit App
         run: |
-          python - <<'PY'
-          import os
-          import time
+          python -c "
           from playwright.sync_api import sync_playwright
+          import time
 
-          url = os.environ["APP_URL"]
-          print(f"Visiting: {url}")
+          URL = 'https://broken-link-checker-krked6ipqvkhr7dwhmy2hc.streamlit.app/'
 
           with sync_playwright() as p:
               browser = p.chromium.launch(headless=True)
-              page = browser.new_page(viewport={"width": 1280, "height": 800})
-              page.goto(url, wait_until="domcontentloaded", timeout=60000)
-              time.sleep(8)
+              page = browser.new_page()
+              print(f'Opening {URL}...')
+              page.goto(URL, wait_until='domcontentloaded', timeout=60000)
+              time.sleep(5)
 
-              # If Streamlit Cloud is hibernating, click the wake-up button
-              wake_btn = page.locator("button:has-text('Yes, get this app back up')")
-              if wake_btn.count() > 0 and wake_btn.first.is_visible():
-                  print("App is sleeping — clicking wake-up button...")
-                  wake_btn.first.click()
-                  time.sleep(45)
+              # เช็กว่ามีปุ่มปลุกแอป (กรณีแอปหลับอยู่) หรือไม่ ถ้ามีให้คลิก
+              wake_button = page.locator('button:has-text(\"Yes, get this app back up!\"), button[data-testid=\"wakeup-button-viewer\"]')
+              if wake_button.count() > 0 and wake_button.first.is_visible():
+                  print('App is sleeping. Clicking wake-up button...')
+                  wake_button.first.click()
+                  time.sleep(25)
               else:
-                  # Wait a bit to ensure WebSocket session stays active
-                  time.sleep(10)
+                  print('App is already awake. Keeping session active...')
+                  time.sleep(15)
 
-              print("Page title:", page.title())
-              print("Final URL:", page.url)
+              print('Final page title:', page.title())
               browser.close()
-          PY
-
-  keepalive-repo:
-    name: Prevent 60-Day GitHub Actions Pause
-    runs-on: ubuntu-latest
-    needs: wake-streamlit
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Reset 60-day inactivity timer on keepalive branch (every 45 days)
-        run: |
-          LAST_COMMIT_TS=$(git log --all -1 --format=%ct)
-          NOW_TS=$(date +%s)
-          DAYS_SINCE=$(( (NOW_TS - LAST_COMMIT_TS) / 86400 ))
-          echo "Days since last commit across repo: ${DAYS_SINCE}"
-
-          if [ "${DAYS_SINCE}" -ge 45 ]; then
-            echo "45+ days elapsed — pushing empty keepalive commit to 'keepalive' branch..."
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-            if git ls-remote --exit-code --heads origin keepalive >/dev/null 2>&1; then
-              git checkout -B keepalive origin/keepalive
-            else
-              git checkout --orphan keepalive
-              git rm -rf . >/dev/null 2>&1 || true
-            fi
-
-            git commit --allow-empty -m "chore: keep GitHub Actions schedule active"
-            git push origin keepalive
-          else
-            echo "Repo is active (${DAYS_SINCE} days < 45 days). No keepalive commit needed."
-          fi
+          "
